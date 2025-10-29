@@ -1,0 +1,31 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: mongodb-restore-rule
+  schedule: "*/0,30 * * * *"
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          containers:
+          - name: restore-check
+            image: mongo:latest
+            command:
+            - /bin/sh
+            - -c
+            - |
+              PRIMARY_HOST="mongodb-0.mongodb-service"
+              SECONDARY_HOST="mongodb-1.mongodb-service"
+              DB="research"
+              COLLECTION="data"
+              
+              PRIMARY_HASH=$(mongo --host $PRIMARY_HOST --quiet --eval "db.getSiblingDB('$DB').$COLLECTION.aggregate([{\$group:{_id:null, hash:{\$sum:\$value}}}])")
+              SECONDARY_HASH=$(mongo --host $SECONDARY_HOST --quiet --eval "db.getSiblingDB('$DB').$COLLECTION.aggregate([{\$group:{_id:null, hash:{\$sum:\$value}}}])")
+
+              if [ "$PRIMARY_HASH" != "$SECONDARY_HASH" ]; then
+                echo "Restaurando datos del primario desde el secundario..."
+                mongo --host $PRIMARY_HOST --eval "db.getSiblingDB('$DB').$COLLECTION.drop(); db.getSiblingDB('$DB').$COLLECTION.insertMany(db.getSiblingDB('$DB').$COLLECTION.find().toArray())" --host $SECONDARY_HOST
+              else
+                echo "No se detectaron cambios no autorizados."
+              fi
+          restartPolicy: OnFailure
